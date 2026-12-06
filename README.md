@@ -347,14 +347,14 @@ access-controlled `GET /triage/{id}/explain` that decrypts it for on-call.
 
 ## Task 4: how I used AI
 
-> **Author: fill in or edit everything in this section before sending.** It has to be in your
-> own words, and the prompt has to be the one you actually sent. The items under "what an agent got
-> wrong" did happen in this repository's history. Check each one before you keep it.
-
-- **Agents used / share of code:** _TODO_
+- **Agents used / share of code:** Claude Code (Opus) wrote about 95% of the code, tests and
+  this README. My part was the brief, review, and the calls the agent brought to me. For example,
+  it flagged that a public repo would publish Propel's confidential ticket data, so the repo is
+  private.
 - **Single best prompt (pasted exactly):** _TODO_
 
-**What an agent got wrong, and how it was caught:**
+**What the agent got wrong, and how it was caught.** The agent caught all four of these in its own
+test-and-review pass, not me. I went through each fix afterwards.
 
 1. **A redaction rule that let phone numbers through.** The generated redaction list put the
    12–19-digit card rule *before* the phone rule, and the phone rule only matched ten contiguous
@@ -371,7 +371,13 @@ access-controlled `GET /triage/{id}/explain` that decrypts it for on-call.
    start, which proves nothing. I mutated the service to log the body, confirmed the test went
    red, and reverted.
 
-- **Written by hand because directing an agent was slower:** _TODO_
+5. **Its own tooling mangled escapes.** Patching files through shell heredocs turned `ऀ`
+   into literal Devanagari and `\n` inside a `newline="\n"` argument into a real line break,
+   which broke `cli.py` and `llm.py`. Caught because the next run failed; repaired with exact-match
+   edits, and the agent stopped patching through the shell.
+
+- **Written by hand because directing an agent was slower:** nothing. Directing the agent was
+  faster for every part. The parts I owned were decisions, not code.
 
 ---
 
