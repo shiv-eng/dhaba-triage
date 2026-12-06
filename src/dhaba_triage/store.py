@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Protocol
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS triage_results (
@@ -50,7 +50,28 @@ class Claim:
     response_json: str | None = None
 
 
-class Store:
+# (payment_id, amount_inr) pairs to reserve in the ledger
+RefundReservation = list[tuple[str, int]]
+# Given {payment_id: other_ticket_id} already in the ledger, returns
+# (response_json, whether to reserve the refunds).
+ResponseBuilder = Callable[[dict[str, str]], tuple[str, bool]]
+
+
+class TriageStore(Protocol):
+    """What the service needs from persistence. SQLite implements it here; a
+    Postgres implementation needs the same two guarantees: one result per
+    ticket id, one refund per payment id, and finalize() atomic."""
+
+    def claim(self, ticket_id: str, input_hash: str) -> Claim: ...
+
+    def release(self, ticket_id: str) -> None: ...
+
+    def finalize(self, ticket_id: str, refunds: RefundReservation, build_response: ResponseBuilder) -> str: ...
+
+    def ledger(self) -> list[tuple[str, str, int]]: ...
+
+
+class SqliteStore:
     def __init__(self, path: Path):
         self.path = path
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -108,12 +129,7 @@ class Store:
         with self._tx() as conn:
             conn.execute("DELETE FROM triage_results WHERE ticket_id = ? AND status = 'processing'", (ticket_id,))
 
-    def finalize(
-        self,
-        ticket_id: str,
-        payment_ids: list[tuple[str, int]],
-        build_response: Callable[[dict[str, str]], tuple[str, bool]],
-    ) -> str:
+    def finalize(self, ticket_id: str, refunds: RefundReservation, build_response: ResponseBuilder) -> str:
         """Atomically reserve refunds and store the response.
 
         ``build_response`` receives ``{payment_id: other_ticket_id}`` for any
@@ -123,7 +139,7 @@ class Store:
         now = time.time()
         with self._tx() as conn:
             already: dict[str, str] = {}
-            for payment_id, _ in payment_ids:
+            for payment_id, _ in refunds:
                 row = conn.execute("SELECT ticket_id FROM refund_ledger WHERE payment_id = ?", (payment_id,)).fetchone()
                 if row:
                     already[payment_id] = row[0]
@@ -131,7 +147,7 @@ class Store:
             if reserve:
                 conn.executemany(
                     "INSERT INTO refund_ledger (payment_id, ticket_id, amount_inr, reserved_at) VALUES (?, ?, ?, ?)",
-                    [(pid, ticket_id, amount, now) for pid, amount in payment_ids],
+                    [(pid, ticket_id, amount, now) for pid, amount in refunds],
                 )
             conn.execute(
                 "UPDATE triage_results SET status = 'done', response_json = ?, completed_at = ? WHERE ticket_id = ?",

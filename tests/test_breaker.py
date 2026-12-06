@@ -14,7 +14,7 @@ from dhaba_triage.llm import ProviderError
 from dhaba_triage.logging_setup import JsonFormatter
 from dhaba_triage.models import RefundDecision, Ticket
 from dhaba_triage.service import TriageService
-from dhaba_triage.store import Store
+from dhaba_triage.store import SqliteStore
 from tests.conftest import model_json
 
 
@@ -56,7 +56,7 @@ def clock():
 def make_service(settings, clock):
     def make(provider):
         breaker = CircuitBreaker(failure_threshold=5, window_s=30, cooldown_s=30, clock=clock)
-        return TriageService(settings, provider=provider, store=Store(settings.db_path), breaker=breaker)
+        return TriageService(settings, provider=provider, store=SqliteStore(settings.db_path), breaker=breaker)
     return make
 
 
@@ -155,7 +155,7 @@ def test_no_refund_is_auto_approved_while_the_breaker_is_open(make_service, sett
     assert "issue_refund" not in result.actions
     assert result.needs_human is True
     assert "approved a refund" not in result.reply_draft
-    assert Store(settings.db_path).ledger() == []
+    assert SqliteStore(settings.db_path).ledger() == []
 
 
 def test_bad_json_does_not_trip_the_breaker(make_service, tickets):
@@ -170,7 +170,7 @@ def test_bad_json_does_not_trip_the_breaker(make_service, tickets):
 
 
 def test_missing_fixtures_do_not_trip_the_breaker(settings, tickets):
-    service = TriageService(settings, store=Store(settings.db_path))  # fixture mode
+    service = TriageService(settings, store=SqliteStore(settings.db_path))  # fixture mode
     base = tickets["T-1002"].model_dump(mode="json")
     for n in range(6):
         assert asyncio.run(service.triage(_ticket(base, n))).flags[0] == "degraded:fixture_missing"

@@ -11,7 +11,7 @@ from dhaba_triage.app import create_app
 from dhaba_triage.config import PROJECT_ROOT, Settings
 from dhaba_triage.models import Ticket
 from dhaba_triage.service import TriageService
-from dhaba_triage.store import Store
+from dhaba_triage.store import SqliteStore
 
 TICKETS_PATH = PROJECT_ROOT / "data" / "dhaba_tickets.json"
 
@@ -33,11 +33,6 @@ def tickets(raw_tickets) -> dict[str, Ticket]:
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     return replace(Settings(), llm_mode="fixture", db_path=tmp_path / "test.sqlite3")
-
-
-@pytest.fixture
-def store(settings) -> Store:
-    return Store(settings.db_path)
 
 
 class ScriptedProvider:
@@ -70,5 +65,5 @@ def client(settings):
 
 
 def client_with(settings: Settings, provider) -> TestClient:
-    service = TriageService(settings, provider=provider, store=Store(settings.db_path))
+    service = TriageService(settings, provider=provider, store=SqliteStore(settings.db_path))
     return TestClient(create_app(settings, service=service))

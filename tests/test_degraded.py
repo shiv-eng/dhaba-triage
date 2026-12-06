@@ -7,7 +7,7 @@ import asyncio
 from dataclasses import replace
 
 from dhaba_triage.service import TriageService
-from dhaba_triage.store import Store
+from dhaba_triage.store import SqliteStore
 from tests.conftest import model_json
 
 
@@ -26,7 +26,7 @@ def test_requests_beyond_capacity_are_shed_to_fallback(settings, tickets):
     settings = replace(settings, max_concurrent_llm=1, llm_queue_wait_s=0.05)
 
     async def burst():
-        service = TriageService(settings, provider=SlowProvider(0.3), store=Store(settings.db_path))
+        service = TriageService(settings, provider=SlowProvider(0.3), store=SqliteStore(settings.db_path))
         return await asyncio.gather(service.triage(tickets["T-1002"]), service.triage(tickets["T-1007"]))
 
     first, second = asyncio.run(burst())
