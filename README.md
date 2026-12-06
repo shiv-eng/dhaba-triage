@@ -477,5 +477,3 @@ fixtures/llm/       replay outputs per ticket
 results/            output of the last run-all
 tests/              82 tests
 ```
-
-The ticket data in `data/` is confidential Propel material. Keep this repository private.
