@@ -25,7 +25,7 @@ python -m venv .venv
 source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 
-pytest                               # 82 tests, ~15 s, no network
+pytest                               # 85 tests, ~15 s, no network
 dhaba-triage run-all                 # all 12 tickets through POST /triage, twice each; writes results/
 uvicorn dhaba_triage.app:app --port 8000
 ```
@@ -49,6 +49,35 @@ TRIAGE_LLM_MODE=live TRIAGE_LLM_BASE_URL=http://localhost:11434/v1 TRIAGE_LLM_MO
 ```
 
 ---
+
+## Architecture
+
+Layered. Each layer depends only on the layers below it, and the domain layer has no I/O.
+
+| Layer | Modules | Depends on |
+|---|---|---|
+| HTTP | `app.py`: routes, status codes, request ids, error bodies | service |
+| Orchestration | `service.py`: claim → assess → persist | domain, ports |
+| Domain (pure) | `policy.py` refund rules and severity floors, `replies.py`, `injection.py`, `fallback.py` | contracts |
+| Ports and adapters | `Provider` (fixture / OpenAI-compatible / recording), `TriageStore` (SQLite), `CircuitBreaker` | contracts |
+| Contracts | `models.py`: what comes in, what the model may say, what goes out | – |
+
+The seams you'd change requirements through:
+
+- **A new model or vendor** is a new `Provider` class. Fixture, live and recording all implement
+  the same `complete()`, and the recording one wraps any other.
+- **A new database** is a new `TriageStore` class with the same three guarantees (one result per
+  ticket id, one refund per payment id, atomic `finalize`). The service only sees the interface.
+- **A new refund rule** is one function added to the ordered `REFUND_RULES` list in `policy.py`.
+  Each rule returns a decision or passes. If no rule matches, the result is human review, never money.
+- **A new category, action or reply** is a table entry (`_CATEGORY_ACTIONS`, `_HUMAN_CATEGORIES`,
+  the templates in `replies.py`).
+- **The pipeline** is three steps in `TriageService`, passing an `Assessment` between them.
+  `_assess` decides everything without writing. `_persist` reserves the refund and stores the
+  result in one transaction. `_build_result` is a pure function that runs inside that transaction.
+
+Every dependency is passed in (`TriageService(settings, provider, store, breaker)`). That's how
+the tests use scripted models, fake clocks and failing providers without patching anything.
 
 ## How a ticket flows
 
@@ -465,15 +494,15 @@ src/dhaba_triage/
   app.py            HTTP: POST /triage, GET /healthz, request ids, 422 without echo
   service.py        orchestration, confidence, human routing
   llm.py            prompt, providers (fixture / OpenAI-compatible / recording), validate-retry loop
-  policy.py         refund gate, severity floors, actions
+  policy.py         ordered refund rules, severity floors, actions
   replies.py        language fallback, system-owned refund sentences, holding replies
   fallback.py       rules-only triage
   injection.py      detection of text addressed to the assistant
   breaker.py        circuit breaker around the model provider
-  store.py          SQLite: idempotency + refund ledger
+  store.py          TriageStore interface + SQLite implementation (idempotency, refund ledger)
   logging_setup.py  allow-listed JSON logs + redaction
   cli.py            dhaba-triage run-all
 fixtures/llm/       replay outputs per ticket
 results/            output of the last run-all
-tests/              82 tests
+tests/              85 tests
 ```
