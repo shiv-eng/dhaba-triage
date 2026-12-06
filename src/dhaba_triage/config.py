@@ -21,6 +21,9 @@ class Settings:
     max_concurrent_llm: int = 8
     llm_queue_wait_s: float = 0.5
     low_confidence_threshold: float = 0.6
+    breaker_failure_threshold: int = 5
+    breaker_window_s: float = 30.0
+    breaker_cooldown_s: float = 30.0
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -39,4 +42,7 @@ class Settings:
             db_path=Path(env("TRIAGE_DB_PATH", str(cls.db_path))),
             max_concurrent_llm=int(env("TRIAGE_MAX_CONCURRENT_LLM", cls.max_concurrent_llm)),
             llm_queue_wait_s=float(env("TRIAGE_LLM_QUEUE_WAIT_S", cls.llm_queue_wait_s)),
+            breaker_failure_threshold=int(env("TRIAGE_BREAKER_FAILURES", cls.breaker_failure_threshold)),
+            breaker_window_s=float(env("TRIAGE_BREAKER_WINDOW_S", cls.breaker_window_s)),
+            breaker_cooldown_s=float(env("TRIAGE_BREAKER_COOLDOWN_S", cls.breaker_cooldown_s)),
         )

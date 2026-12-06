@@ -25,7 +25,7 @@ python -m venv .venv
 source .venv/bin/activate            # Windows PowerShell: .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 
-pytest                               # 74 tests, ~15 s, no network
+pytest                               # 82 tests, ~15 s, no network
 dhaba-triage run-all                 # all 12 tickets through POST /triage, twice each; writes results/
 uvicorn dhaba_triage.app:app --port 8000
 ```
@@ -286,12 +286,27 @@ quietly wrong.
 
 ### Degrade instead of falling over
 
-Built and tested (`test_degraded.py`):
+Built and tested (`test_degraded.py`, `test_breaker.py`):
 
+- **Circuit breaker** ([`breaker.py`](src/dhaba_triage/breaker.py)). 5 provider errors (timeout,
+  5xx, unreadable response) within 30 s open it. While it's open, **no request calls the model**:
+  each one gets the rules-only result straight away, so the provider's outage doesn't become ours
+  and we don't add load to a provider that's struggling. After 30 s, exactly one trial request goes
+  through. If it succeeds the breaker closes; if it fails, another full cooldown starts. All three
+  numbers are settings (`TRIAGE_BREAKER_*`). Bad JSON from a reachable model doesn't count (the
+  provider is up; the retry path deals with it), and neither does a missing replay fixture.
+  Transitions are logged as `breaker.transition` with `closed->open` etc., and shed requests as
+  `model.shed` with `status: circuit_open`. Neither carries ticket text (tested).
+- **Money while open:** a breaker-shed result is a fallback result, so it can never be
+  auto-approved. `test_no_refund_is_auto_approved_while_the_breaker_is_open` sends T-1001 (which
+  auto-approves Rs 249 when the model is healthy) through an open breaker and asserts
+  `human_review`, no `issue_refund` action, no refund sentence, and an empty ledger. I checked that
+  this test fails when the fallback is allowed to auto-approve.
 - **Bounded model concurrency** (`TRIAGE_MAX_CONCURRENT_LLM`). A request waits at most
   `TRIAGE_LLM_QUEUE_WAIT_S` for a slot, then gets the **rules-only result** instead of queueing
   without limit. Model latency can't turn into unbounded memory and timeouts.
-- Provider timeouts/5xx fail fast into the same fallback (one attempt, no retry storm).
+- Provider timeouts/5xx fail fast into the same fallback (one attempt, no retry storm), and count
+  toward the breaker.
 - **Idempotency absorbs client retries**: during an outage the same ticket gets re-posted, and
   every repeat is a DB read, not a model call.
 
@@ -309,9 +324,9 @@ What I'd add next, in order:
    model call runs from a queue (SQS/Redis streams). The stored result gets upgraded when the
    model answers, and the queue is ordered by the deterministic severity floor, so fraud and
    money-taken tickets go first.
-3. **Circuit breaker** on provider errors: after N failures in 30 s, stop calling for a cool-off
-   so the provider's outage doesn't become ours.
-4. Per-tenant rate limits, so one app's incident can't starve the others.
+3. Per-tenant rate limits, so one app's incident can't starve the others.
+4. Shared breaker state (Redis) once there's more than one instance. Today each process keeps
+   its own breaker, which is fine for one node but means N nodes each spend 5 failures finding out.
 
 ### What I store, and where
 
@@ -351,7 +366,25 @@ access-controlled `GET /triage/{id}/explain` that decrypts it for on-call.
   this README. My part was the brief, review, and the calls the agent brought to me. For example,
   it flagged that a public repo would publish Propel's confidential ticket data, so the repo is
   private.
-- **Single best prompt (pasted exactly):** _TODO_
+- **Single best prompt (pasted exactly):** I sent this after the first version was done, to add
+  the circuit breaker from Task 3:
+
+  ```
+  Add a circuit breaker to the model provider for the outage scenario in Task 3.
+  Constraints: after 5 provider errors within 30s, stop calling the model for 30s
+  and serve the rules-only fallback, then let one trial request through before
+  closing. Money rules must not change: no auto-approved refund while the breaker
+  is open. Add a test that proves the breaker opens, sheds load, and recovers,
+  and one that fails if a refund is auto-approved while it is open. Keep logs
+  free of ticket text. Update the Task 3 section of the README to say this is now
+  built, not planned. Commit with a clear message.
+  ```
+
+  It works because it gives exact numbers, names the one thing that must not change (money),
+  and asks for a test that *fails* on the bad outcome, not just one that passes on the good one.
+  The agent then found a case the prompt didn't mention: replay mode reports a missing fixture as
+  a provider error, so five unknown ticket ids would have tripped the breaker. It gave that case
+  its own error type, which doesn't count.
 
 **What the agent got wrong, and how it was caught.** The agent caught all four of these in its own
 test-and-review pass, not me. I went through each fix afterwards.
@@ -436,12 +469,13 @@ src/dhaba_triage/
   replies.py        language fallback, system-owned refund sentences, holding replies
   fallback.py       rules-only triage
   injection.py      detection of text addressed to the assistant
+  breaker.py        circuit breaker around the model provider
   store.py          SQLite: idempotency + refund ledger
   logging_setup.py  allow-listed JSON logs + redaction
   cli.py            dhaba-triage run-all
 fixtures/llm/       replay outputs per ticket
 results/            output of the last run-all
-tests/              74 tests
+tests/              82 tests
 ```
 
 The ticket data in `data/` is confidential Propel material. Keep this repository private.

@@ -9,6 +9,7 @@ import logging
 import time
 
 from . import fallback, injection, policy
+from .breaker import CircuitBreaker
 from .config import Settings
 from .llm import ModelUnavailable, Provider, make_provider, run_model
 from .logging_setup import log_event
@@ -44,10 +45,21 @@ def input_hash(ticket: Ticket) -> str:
 
 
 class TriageService:
-    def __init__(self, settings: Settings, provider: Provider | None = None, store: Store | None = None):
+    def __init__(
+        self,
+        settings: Settings,
+        provider: Provider | None = None,
+        store: Store | None = None,
+        breaker: CircuitBreaker | None = None,
+    ):
         self.settings = settings
         self.provider = provider or make_provider(settings)
         self.store = store or Store(settings.db_path)
+        self.breaker = breaker or CircuitBreaker(
+            failure_threshold=settings.breaker_failure_threshold,
+            window_s=settings.breaker_window_s,
+            cooldown_s=settings.breaker_cooldown_s,
+        )
         self._llm_slots = asyncio.Semaphore(settings.max_concurrent_llm)
 
     async def triage(self, ticket: Ticket) -> TriageResult:
@@ -82,18 +94,32 @@ class TriageService:
 
     async def _get_triage(self, ticket: Ticket) -> tuple[ModelTriage, str, int, list[str]]:
         """Returns (triage, source, attempts, flags). Never raises for model trouble."""
+        if not self.breaker.allow():
+            log_event(log, "model.shed", logging.WARNING, ticket_id=ticket.id, status="circuit_open")
+            return fallback.classify(ticket), "fallback", 0, ["degraded:circuit_open"]
         try:
             await asyncio.wait_for(self._llm_slots.acquire(), timeout=self.settings.llm_queue_wait_s)
         except TimeoutError:
+            self.breaker.release_trial()
             log_event(log, "model.shed", logging.WARNING, ticket_id=ticket.id, status="overloaded")
             return fallback.classify(ticket), "fallback", 0, ["degraded:overloaded"]
         try:
             run = await run_model(self.provider, ticket)
         except ModelUnavailable as exc:
+            if exc.reason == "provider_error":
+                self.breaker.record_failure()
+            elif exc.reason == "fixture_missing":
+                self.breaker.release_trial()
+            else:  # provider answered, just badly: it is up
+                self.breaker.record_success()
             flags = [f"degraded:{exc.reason}", *(f"model_error:{e}" for e in exc.errors)]
             return fallback.classify(ticket), "fallback", exc.attempts, flags
+        except BaseException:
+            self.breaker.release_trial()
+            raise
         finally:
             self._llm_slots.release()
+        self.breaker.record_success()
         flags = [f"model_error:{e}" for e in run.errors]
         return run.triage, "model", run.attempts, flags
 

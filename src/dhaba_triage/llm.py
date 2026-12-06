@@ -74,7 +74,11 @@ class Provider(Protocol):
 
 
 class ProviderError(Exception):
-    """Transport-level failure: timeout, 5xx, missing fixture."""
+    """Transport-level failure: timeout, 5xx, unreadable response. Counts toward the breaker."""
+
+
+class FixtureMissing(ProviderError):
+    """Replay mode has no recording. Not an outage, so it does not trip the breaker."""
 
 
 class ModelUnavailable(Exception):
@@ -100,13 +104,13 @@ class FixtureProvider:
 
     async def complete(self, messages: list[dict[str, str]], ticket_id: str, attempt: int) -> str:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ticket_id):
-            raise ProviderError("fixture: unsafe ticket id")
+            raise FixtureMissing("fixture: unsafe ticket id")
         path = self.directory / f"{ticket_id}.json"
         if not path.is_file():
-            raise ProviderError("fixture: no recording for ticket")
+            raise FixtureMissing("fixture: no recording for ticket")
         responses = json.loads(path.read_text(encoding="utf-8"))["responses"]
         if attempt > len(responses):
-            raise ProviderError("fixture: no recording for this attempt")
+            raise FixtureMissing("fixture: no recording for this attempt")
         return responses[attempt - 1]
 
 
@@ -230,10 +234,11 @@ async def run_model(provider: Provider, ticket: Ticket) -> ModelRun:
         try:
             raw = await provider.complete(messages, ticket.id, attempt)
         except ProviderError as exc:
-            errors.append("provider_error")
+            code = "fixture_missing" if isinstance(exc, FixtureMissing) else "provider_error"
+            errors.append(code)
             log_event(log, "model.provider_error", logging.WARNING, ticket_id=ticket.id,
-                      attempt=attempt, provider=provider.name, error_type=str(exc).split(":")[0])
-            raise ModelUnavailable("provider_error", attempt, errors) from exc
+                      attempt=attempt, provider=provider.name, error_type=code)
+            raise ModelUnavailable(code, attempt, errors) from exc
         try:
             triage = parse_output(raw)
         except OutputRejected as exc:
