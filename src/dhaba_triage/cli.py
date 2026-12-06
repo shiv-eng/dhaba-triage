@@ -44,10 +44,10 @@ def run_all(tickets_path: Path, out_dir: Path, db_path: Path | None) -> int:
                 results.append(a)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (out_dir / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     table = ["| ticket | category | severity | refund | human | conf | source |",
              "|---|---|---|---|---|---|---|", *map(_row, results)]
-    (out_dir / "results.md").write_text("\n".join(table) + "\n", encoding="utf-8")
+    (out_dir / "results.md").write_text("\n".join(table) + "\n", encoding="utf-8", newline="\n")
     print("\n".join(table))
     print(f"\nsecond POST of every ticket was an identical replay: {replays_ok}", file=sys.stderr)
     return 0 if replays_ok else 1

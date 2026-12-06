@@ -152,7 +152,7 @@ class RecordingProvider:
             data = json.loads(path.read_text(encoding="utf-8")) if attempt > 1 and path.is_file() else {"responses": []}
             data["responses"] = data["responses"][: attempt - 1] + [raw]
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
         return raw
 
 
