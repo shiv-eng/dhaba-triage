@@ -63,6 +63,7 @@ def test_fields_outside_the_allow_list_are_dropped(log_stream):
         ("gstin 29ABCDE1234F1Z5 ok", "gstin [GSTIN] ok"),
         ("mail me at a.b+c@example.co.in", "mail me at [EMAIL]"),
         ("call 9876543210 or +91 98765 43210", "call [PHONE] or [PHONE]"),
+        ("call 98765 43210", "call [PHONE]"),  # passed through unredacted before the fix
         ("card 4111 1111 1111 1111", "card [NUMBER]"),
         ("upi rahul.k@okaxis", "upi [UPI]"),
         ("pan ABCDE1234F", "pan [PAN]"),

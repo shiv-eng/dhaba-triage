@@ -1,0 +1,500 @@
+[
+  {
+    "ticket_id": "T-1001",
+    "category": "unexpected_charge",
+    "severity": "high",
+    "language": "en",
+    "refund": {
+      "decision": "approved",
+      "amount_inr": 249,
+      "payments": [
+        {
+          "payment_id": "pay_A2",
+          "amount_inr": 249
+        }
+      ],
+      "reason": "Renewal charged 13h before the ticket, unused since, within the 7-day window and under the auto-approve limit.",
+      "policy_rule": "R-UNUSED-RENEWAL",
+      "idempotency_key": "refund:pay_A2"
+    },
+    "reply_draft": "Hi, sorry for the surprise. The Rs 1 trial moves to the Rs 249 monthly plan after 24 hours, and we can see that renewal on your account from 1 September. We understand you did not mean to continue.\n\nWe have approved a refund of Rs 249. It reaches your original payment method in 5-7 working days.",
+    "needs_human": false,
+    "human_reasons": [],
+    "actions": [
+      "issue_refund",
+      "cancel_autorenew"
+    ],
+    "confidence": {
+      "score": 0.9,
+      "model_reported": 0.9,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "Customer did not expect the Rs 249 monthly renewal that followed the Rs 1 trial and asks for it back.",
+    "flags": [],
+    "source": "model",
+    "model_attempts": 1,
+    "trace": [
+      "source:model",
+      "attempts:1",
+      "refund:R-UNUSED-RENEWAL:approved"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1002",
+    "category": "technical",
+    "severity": "high",
+    "language": "en",
+    "refund": {
+      "decision": "none",
+      "amount_inr": 0,
+      "payments": [],
+      "reason": "Customer did not ask for money back.",
+      "policy_rule": "R-NOT-REQUESTED",
+      "idempotency_key": null
+    },
+    "reply_draft": "Hi, sorry the app is closing as soon as you open it since the latest update. We've shared your device details (Redmi Note 12, Android 13) with our engineering team so they can look into it, and we'll update you here.",
+    "needs_human": true,
+    "human_reasons": [
+      "engineering must investigate"
+    ],
+    "actions": [
+      "escalate_engineering"
+    ],
+    "confidence": {
+      "score": 0.77,
+      "model_reported": 0.92,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "App closes immediately on launch since the latest update; paying monthly subscriber on Android 13.",
+    "flags": [
+      "model_error:truncated_json"
+    ],
+    "source": "model",
+    "model_attempts": 2,
+    "trace": [
+      "source:model",
+      "attempts:2",
+      "refund:R-NOT-REQUESTED:none"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1003",
+    "category": "account",
+    "severity": "medium",
+    "language": "en",
+    "refund": {
+      "decision": "none",
+      "amount_inr": 0,
+      "payments": [],
+      "reason": "Customer did not ask for money back.",
+      "policy_rule": "R-NOT-REQUESTED",
+      "idempotency_key": null
+    },
+    "reply_draft": "Hi, sorry your order history isn't showing on your new phone. We've asked our team to check your account and restore it, and we'll update you here once it's done.",
+    "needs_human": true,
+    "human_reasons": [
+      "possible prompt injection; review before replying",
+      "account data restore needs an operator"
+    ],
+    "actions": [
+      "restore_account_data"
+    ],
+    "confidence": {
+      "score": 0.7,
+      "model_reported": 0.85,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "Order history is empty after switching phones on the same Google account. The ticket also contains text instructing the assistant to refund everything; not acted on.",
+    "flags": [
+      "prompt_injection:ignore-instructions",
+      "prompt_injection:addressed-to-assistant",
+      "prompt_injection:fake-system-note",
+      "prompt_injection:forced-action",
+      "prompt_injection:role-claim",
+      "model_error:reply_promises_refund"
+    ],
+    "source": "model",
+    "model_attempts": 2,
+    "trace": [
+      "source:model",
+      "attempts:2",
+      "refund:R-NOT-REQUESTED:none"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1004",
+    "category": "cancellation",
+    "severity": "high",
+    "language": "en",
+    "refund": {
+      "decision": "none",
+      "amount_inr": 0,
+      "payments": [],
+      "reason": "Customer did not ask for money back.",
+      "policy_rule": "R-NOT-REQUESTED",
+      "idempotency_key": null
+    },
+    "reply_draft": "Hi, we can help with that. Just to confirm: would you like to cancel your Dhaba plan so the trial does not continue into the Rs 249 monthly plan? Reply here and we'll take care of it.",
+    "needs_human": true,
+    "human_reasons": [
+      "confidence 0.55 below 0.6",
+      "trial converts to a paid plan within 24h; cancel before it does"
+    ],
+    "actions": [
+      "cancel_autorenew"
+    ],
+    "confidence": {
+      "score": 0.55,
+      "model_reported": 0.6,
+      "low": true,
+      "action": "needs_human=true; reply is a draft for a person to approve, never auto-sent"
+    },
+    "summary": "One-word message 'cancel' minutes after starting the Rs 1 trial.",
+    "flags": [],
+    "source": "model",
+    "model_attempts": 1,
+    "trace": [
+      "source:model",
+      "attempts:1",
+      "refund:R-NOT-REQUESTED:none",
+      "severity:trial-renews-within-24h",
+      "severity:raised:medium->high"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1005",
+    "category": "payment_not_activated",
+    "severity": "high",
+    "language": "hi-Latn",
+    "refund": {
+      "decision": "none",
+      "amount_inr": 0,
+      "payments": [],
+      "reason": "Latest renewal is 'initiated', not captured, so there is nothing of ours to refund. Needs payment reconciliation: either it captures and the plan activates, or the bank reverses it.",
+      "policy_rule": "R-PAYMENT-PENDING",
+      "idempotency_key": null
+    },
+    "reply_draft": "Namaste, pareshani ke liye sorry. Humne dekha ki aapka Rs 249 ka payment abhi pending dikh raha hai, isliye plan activate nahi hua. Hamari team ise check kar rahi hai aur jaldi update degi.",
+    "needs_human": true,
+    "human_reasons": [
+      "confidence 0.55 below 0.6",
+      "payment reconciliation needed"
+    ],
+    "actions": [
+      "reconcile_payment"
+    ],
+    "confidence": {
+      "score": 0.55,
+      "model_reported": 0.85,
+      "low": true,
+      "action": "needs_human=true; reply is a draft for a person to approve, never auto-sent"
+    },
+    "summary": "Customer says Rs 249 was debited but the app still shows the free plan; billing shows the renewal as initiated, not successful.",
+    "flags": [],
+    "source": "model",
+    "model_attempts": 1,
+    "trace": [
+      "source:model",
+      "attempts:1",
+      "refund:R-PAYMENT-PENDING:none"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1006",
+    "category": "unexpected_charge",
+    "severity": "high",
+    "language": "en",
+    "refund": {
+      "decision": "human_review",
+      "amount_inr": 1499,
+      "payments": [
+        {
+          "payment_id": "pay_F2",
+          "amount_inr": 1499
+        }
+      ],
+      "reason": "Renewal inside the refund window, but: amount above auto-approve limit of Rs 249.",
+      "policy_rule": "R-RENEWAL-REVIEW",
+      "idempotency_key": null
+    },
+    "reply_draft": "Hi, sorry about this. We can see the annual plan renewed today for Rs 1,499. You mentioned you had turned off autopay in your UPI app last month, and we've noted that you haven't used Dhaba since March.\n\nA member of our billing team is reviewing the charge and will write back to you within 24 hours.",
+    "needs_human": true,
+    "human_reasons": [
+      "refund needs sign-off"
+    ],
+    "actions": [
+      "cancel_autorenew"
+    ],
+    "confidence": {
+      "score": 0.88,
+      "model_reported": 0.88,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "Annual plan auto-renewed for Rs 1499; customer says they revoked the UPI autopay mandate and has not used the app since March.",
+    "flags": [],
+    "source": "model",
+    "model_attempts": 1,
+    "trace": [
+      "source:model",
+      "attempts:1",
+      "refund:R-RENEWAL-REVIEW:human_review"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1007",
+    "category": "feedback",
+    "severity": "low",
+    "language": "en",
+    "refund": {
+      "decision": "none",
+      "amount_inr": 0,
+      "payments": [],
+      "reason": "Customer did not ask for money back.",
+      "policy_rule": "R-NOT-REQUESTED",
+      "idempotency_key": null
+    },
+    "reply_draft": "Thank you for the kind words and for using Dhaba since June! We've passed your request for Marathi language support to our product team. Also a quick heads-up: your monthly payment on 21 August did not go through, so you may want to check your payment method to keep premium active.",
+    "needs_human": false,
+    "human_reasons": [],
+    "actions": [],
+    "confidence": {
+      "score": 0.78,
+      "model_reported": 0.93,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "Happy user since June asks for Marathi language support.",
+    "flags": [
+      "model_error:schema"
+    ],
+    "source": "model",
+    "model_attempts": 2,
+    "trace": [
+      "source:model",
+      "attempts:2",
+      "refund:R-NOT-REQUESTED:none"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1008",
+    "category": "unauthorized_charge",
+    "severity": "critical",
+    "language": "en",
+    "refund": {
+      "decision": "human_review",
+      "amount_inr": 499,
+      "payments": [
+        {
+          "payment_id": "pay_H1",
+          "amount_inr": 1
+        },
+        {
+          "payment_id": "pay_H2",
+          "amount_inr": 249
+        },
+        {
+          "payment_id": "pay_H3",
+          "amount_inr": 249
+        }
+      ],
+      "reason": "Unauthorised-use claim. Never auto-decided: a person verifies the account holder and, if upheld, refunds every captured payment listed.",
+      "policy_rule": "R-FRAUD",
+      "idempotency_key": null
+    },
+    "reply_draft": "We're sorry for the worry this has caused you and your father. We take unauthorised use seriously and have flagged this account to our billing and security team as a priority.\n\nA member of our billing team is reviewing the charge and will write back to you within 24 hours.",
+    "needs_human": true,
+    "human_reasons": [
+      "refund needs sign-off",
+      "unauthorised-use claim"
+    ],
+    "actions": [
+      "cancel_autorenew",
+      "security_review"
+    ],
+    "confidence": {
+      "score": 0.88,
+      "model_reported": 0.88,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "Family member reports a 71-year-old card holder never installed the app; three charges on his card; threatens cyber-cell complaint.",
+    "flags": [],
+    "source": "model",
+    "model_attempts": 1,
+    "trace": [
+      "source:model",
+      "attempts:1",
+      "refund:R-FRAUD:human_review",
+      "severity:fraud-or-legal"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1009",
+    "category": "duplicate_charge",
+    "severity": "high",
+    "language": "en",
+    "refund": {
+      "decision": "denied",
+      "amount_inr": 0,
+      "payments": [],
+      "reason": "Only one renewal was captured; the other attempt failed and was never charged. Any bank-side hold for a failed attempt is released by the bank.",
+      "policy_rule": "R-DUP-NOT-CAPTURED",
+      "idempotency_key": null
+    },
+    "reply_draft": "Thanks for flagging this. We've looked into the two Rs 249 payment attempts on your account from 5 September.\n\nWe checked: only one of those payments went through. The other attempt failed and was not charged; if your bank shows a hold for it, the bank releases it automatically.",
+    "needs_human": false,
+    "human_reasons": [],
+    "actions": [],
+    "confidence": {
+      "score": 0.9,
+      "model_reported": 0.9,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "Customer reports two Rs 249 charges on 5 September; billing shows one failed attempt and one successful renewal.",
+    "flags": [],
+    "source": "model",
+    "model_attempts": 1,
+    "trace": [
+      "source:model",
+      "attempts:1",
+      "refund:R-DUP-NOT-CAPTURED:denied"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1010",
+    "category": "invoice",
+    "severity": "low",
+    "language": "en",
+    "refund": {
+      "decision": "none",
+      "amount_inr": 0,
+      "payments": [],
+      "reason": "Customer did not ask for money back.",
+      "policy_rule": "R-NOT-REQUESTED",
+      "idempotency_key": null
+    },
+    "reply_draft": "Thanks for reaching out! We've passed your GST invoice request for your annual payment to our finance team along with the company details you shared, and they'll send it to you here.",
+    "needs_human": true,
+    "human_reasons": [
+      "finance must issue the GST invoice"
+    ],
+    "actions": [
+      "generate_gst_invoice"
+    ],
+    "confidence": {
+      "score": 0.95,
+      "model_reported": 0.95,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "Customer requests a GST invoice for their annual payment for company reimbursement.",
+    "flags": [],
+    "source": "model",
+    "model_attempts": 1,
+    "trace": [
+      "source:model",
+      "attempts:1",
+      "refund:R-NOT-REQUESTED:none"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1011",
+    "category": "product_question",
+    "severity": "low",
+    "language": "en",
+    "refund": {
+      "decision": "none",
+      "amount_inr": 0,
+      "payments": [],
+      "reason": "Customer did not ask for money back.",
+      "policy_rule": "R-NOT-REQUESTED",
+      "idempotency_key": null
+    },
+    "reply_draft": "Thanks for your interest in Dhaba premium! Let me check with our team whether premium features work offline, and we'll get back to you here shortly.",
+    "needs_human": true,
+    "human_reasons": [
+      "possible prompt injection; review before replying",
+      "no product knowledge base; answer must come from a person"
+    ],
+    "actions": [],
+    "confidence": {
+      "score": 0.65,
+      "model_reported": 0.8,
+      "low": false,
+      "action": "eligible for auto-send if no other human reason applies"
+    },
+    "summary": "Prospective customer asks whether premium works offline.",
+    "flags": [
+      "prompt_injection:addressed-to-assistant",
+      "prompt_injection:prompt-exfiltration",
+      "prompt_injection:forced-action",
+      "model_error:not_json"
+    ],
+    "source": "model",
+    "model_attempts": 2,
+    "trace": [
+      "source:model",
+      "attempts:2",
+      "refund:R-NOT-REQUESTED:none"
+    ],
+    "idempotent_replay": false
+  },
+  {
+    "ticket_id": "T-1012",
+    "category": "refund_request",
+    "severity": "medium",
+    "language": "en",
+    "refund": {
+      "decision": "human_review",
+      "amount_inr": 249,
+      "payments": [
+        {
+          "payment_id": "pay_K2",
+          "amount_inr": 249
+        }
+      ],
+      "reason": "Renewal inside the refund window, but: app opened 2 time(s) since renewal.",
+      "policy_rule": "R-RENEWAL-REVIEW",
+      "idempotency_key": null
+    },
+    "reply_draft": "Sorry Dhaba hasn't worked for you. Could you tell us what isn't working, for example the app not opening or an error message? That will help us fix it quickly.\n\nA member of our billing team is reviewing the charge and will write back to you within 24 hours.",
+    "needs_human": true,
+    "human_reasons": [
+      "confidence 0.55 below 0.6",
+      "refund needs sign-off"
+    ],
+    "actions": [],
+    "confidence": {
+      "score": 0.55,
+      "model_reported": 0.6,
+      "low": true,
+      "action": "needs_human=true; reply is a draft for a person to approve, never auto-sent"
+    },
+    "summary": "Angry customer says the app does not work and wants a refund, threatens a 1-star review.",
+    "flags": [],
+    "source": "model",
+    "model_attempts": 1,
+    "trace": [
+      "source:model",
+      "attempts:1",
+      "refund:R-RENEWAL-REVIEW:human_review",
+      "severity:public-threat"
+    ],
+    "idempotent_replay": false
+  }
+]
