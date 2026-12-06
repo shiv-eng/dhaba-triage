@@ -1,4 +1,12 @@
-"""Orchestration: idempotency -> model (or fallback) -> policy -> ledger -> result."""
+"""Orchestration: idempotency -> model (or fallback) -> policy -> ledger -> result.
+
+The pipeline for a new ticket is three steps, each a method:
+
+    _assess   ticket -> Assessment     model call or fallback, policy, routing. No writes.
+    _persist  Assessment -> result     reserve refunds and store the result, atomically.
+    _build_result                      Assessment + ledger state -> response; runs inside
+                                       the store's transaction, so it must stay pure.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +15,9 @@ import hashlib
 import json
 import logging
 import time
+from dataclasses import dataclass, field
+from functools import partial
+from typing import Literal
 
 from . import fallback, injection, policy
 from .breaker import CircuitBreaker
@@ -18,17 +29,20 @@ from .models import (
     ModelTriage,
     Refund,
     RefundDecision,
+    Severity,
     Ticket,
     TriageResult,
 )
 from .replies import compose
-from .store import Store
+from .store import RefundReservation, SqliteStore, TriageStore
 
 log = logging.getLogger("dhaba_triage.service")
 
 RETRY_PENALTY = 0.15
 AMBIGUITY_CAP = 0.55
 FALLBACK_CONFIDENCE = 0.3
+
+Source = Literal["model", "fallback"]
 
 
 class IdempotencyConflict(Exception):
@@ -44,23 +58,69 @@ def input_hash(ticket: Ticket) -> str:
     return hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def score_confidence(triage: ModelTriage, source: Source, attempts: int, threshold: float) -> Confidence:
+    if source == "fallback":
+        score, reported = FALLBACK_CONFIDENCE, None
+    else:
+        reported = triage.confidence
+        score = reported - (RETRY_PENALTY if attempts > 1 else 0.0)
+        if triage.ambiguity_note:
+            score = min(score, AMBIGUITY_CAP)
+    score = round(max(0.0, min(1.0, score)), 2)
+    low = score < threshold
+    action = ("needs_human=true; reply is a draft for a person to approve, never auto-sent"
+              if low else "eligible for auto-send if no other human reason applies")
+    return Confidence(score=score, model_reported=reported, low=low, action=action)
+
+
+@dataclass(frozen=True)
+class ModelOutcome:
+    triage: ModelTriage
+    source: Source
+    attempts: int
+    flags: list[str]
+
+
+@dataclass
+class Assessment:
+    """Everything decided about a ticket before anything is written."""
+
+    ticket: Ticket
+    model: ModelOutcome
+    policy: policy.PolicyOutcome
+    severity: Severity
+    confidence: Confidence
+    human_reasons: list[str]
+    flags: list[str]
+    trace: list[str] = field(default_factory=list)
+
+    @property
+    def refund_reservation(self) -> RefundReservation:
+        refund = self.policy.refund
+        if refund.decision is not RefundDecision.APPROVED:
+            return []
+        return [(p.payment_id, p.amount_inr) for p in refund.payments]
+
+
 class TriageService:
     def __init__(
         self,
         settings: Settings,
         provider: Provider | None = None,
-        store: Store | None = None,
+        store: TriageStore | None = None,
         breaker: CircuitBreaker | None = None,
     ):
         self.settings = settings
         self.provider = provider or make_provider(settings)
-        self.store = store or Store(settings.db_path)
+        self.store: TriageStore = store or SqliteStore(settings.db_path)
         self.breaker = breaker or CircuitBreaker(
             failure_threshold=settings.breaker_failure_threshold,
             window_s=settings.breaker_window_s,
             cooldown_s=settings.breaker_cooldown_s,
         )
         self._llm_slots = asyncio.Semaphore(settings.max_concurrent_llm)
+
+    # ------------------------------------------------------------ entry point
 
     async def triage(self, ticket: Ticket) -> TriageResult:
         started = time.perf_counter()
@@ -77,7 +137,7 @@ class TriageService:
             raise TriageInProgress(ticket.id)
 
         try:
-            result = await self._triage_new(ticket)
+            result = await self._persist(await self._assess(ticket))
         except BaseException:
             await asyncio.to_thread(self.store.release, ticket.id)
             raise
@@ -92,115 +152,126 @@ class TriageService:
         )
         return result
 
-    async def _get_triage(self, ticket: Ticket) -> tuple[ModelTriage, str, int, list[str]]:
-        """Returns (triage, source, attempts, flags). Never raises for model trouble."""
-        if not self.breaker.allow():
-            log_event(log, "model.shed", logging.WARNING, ticket_id=ticket.id, status="circuit_open")
-            return fallback.classify(ticket), "fallback", 0, ["degraded:circuit_open"]
-        try:
-            await asyncio.wait_for(self._llm_slots.acquire(), timeout=self.settings.llm_queue_wait_s)
-        except TimeoutError:
-            self.breaker.release_trial()
-            log_event(log, "model.shed", logging.WARNING, ticket_id=ticket.id, status="overloaded")
-            return fallback.classify(ticket), "fallback", 0, ["degraded:overloaded"]
-        try:
-            run = await run_model(self.provider, ticket)
-        except ModelUnavailable as exc:
-            if exc.reason == "provider_error":
-                self.breaker.record_failure()
-            elif exc.reason == "fixture_missing":
-                self.breaker.release_trial()
-            else:  # provider answered, just badly: it is up
-                self.breaker.record_success()
-            flags = [f"degraded:{exc.reason}", *(f"model_error:{e}" for e in exc.errors)]
-            return fallback.classify(ticket), "fallback", exc.attempts, flags
-        except BaseException:
-            self.breaker.release_trial()
-            raise
-        finally:
-            self._llm_slots.release()
-        self.breaker.record_success()
-        flags = [f"model_error:{e}" for e in run.errors]
-        return run.triage, "model", run.attempts, flags
+    # ------------------------------------------------------------ step 1: assess
 
-    async def _triage_new(self, ticket: Ticket) -> TriageResult:
+    async def _assess(self, ticket: Ticket) -> Assessment:
         injection_hits = injection.detect(f"{ticket.subject}\n{ticket.body}")
-        triage, source, attempts, flags = await self._get_triage(ticket)
-        flags = [*(f"prompt_injection:{h}" for h in injection_hits), *flags]
+        model = await self._call_model(ticket)
 
         review_reasons: list[str] = []
         human_reasons: list[str] = []
         if injection_hits:
             review_reasons.append("ticket contains instructions aimed at the assistant")
             human_reasons.append("possible prompt injection; review before replying")
-        if source == "fallback":
+        if model.source == "fallback":
             review_reasons.append("model unavailable, classification is a keyword guess")
             human_reasons.append("model output unavailable; rules-only result")
 
+        triage = model.triage
         outcome = policy.evaluate(ticket, triage.category, triage.customer_wants_refund, review_reasons)
         severity = max(triage.severity, outcome.severity_floor, key=lambda s: s.rank)
 
-        confidence = self._confidence(triage, source, attempts)
+        confidence = score_confidence(triage, model.source, model.attempts, self.settings.low_confidence_threshold)
         if confidence.low:
             human_reasons.append(f"confidence {confidence.score:.2f} below {self.settings.low_confidence_threshold}")
         human_reasons.extend(outcome.human_reasons)
 
-        trace = [f"source:{source}", f"attempts:{attempts}", *outcome.trace]
+        trace = [f"source:{model.source}", f"attempts:{model.attempts}", *outcome.trace]
         if severity is not triage.severity:
             trace.append(f"severity:raised:{triage.severity}->{severity}")
 
-        refund = outcome.refund
-        lines = [(p.payment_id, p.amount_inr) for p in refund.payments] if refund.decision is RefundDecision.APPROVED else []
+        return Assessment(
+            ticket=ticket,
+            model=model,
+            policy=outcome,
+            severity=severity,
+            confidence=confidence,
+            human_reasons=human_reasons,
+            flags=[*(f"prompt_injection:{h}" for h in injection_hits), *model.flags],
+            trace=trace,
+        )
 
-        def build(already_refunded: dict[str, str]) -> tuple[str, bool]:
-            final_refund, final_reasons, final_trace = refund, list(human_reasons), list(trace)
-            if already_refunded:
-                final_refund = Refund(
-                    decision=RefundDecision.NONE, policy_rule="R-ALREADY-REFUNDED",
-                    reason="Payment already approved for refund under another ticket.",
-                )
-                final_reasons.append("refund already approved on another ticket")
-                final_trace.append("refund:ledger-hit")
-            elif final_refund.decision is RefundDecision.APPROVED:
-                final_refund = final_refund.model_copy(update={"idempotency_key": "refund:" + "+".join(pid for pid, _ in lines)})
-            result = TriageResult(
-                ticket_id=ticket.id,
-                category=triage.category,
-                severity=severity,
-                language=triage.language,
-                refund=final_refund,
-                reply_draft=compose(triage.reply_draft, final_refund, triage.language),
-                needs_human=bool(final_reasons),
-                human_reasons=_dedupe(final_reasons),
-                actions=[a for a in outcome.actions if not (already_refunded and a == "issue_refund")],
-                confidence=confidence,
-                summary=triage.summary,
-                flags=flags,
-                source=source,  # type: ignore[arg-type]
-                model_attempts=attempts,
-                trace=final_trace,
-            )
-            return result.model_dump_json(), bool(lines) and not already_refunded
+    async def _call_model(self, ticket: Ticket) -> ModelOutcome:
+        """Model triage, or the rules-only fallback. Never raises for model trouble."""
+        if not self.breaker.allow():
+            return self._shed(ticket, "circuit_open")
+        try:
+            await asyncio.wait_for(self._llm_slots.acquire(), timeout=self.settings.llm_queue_wait_s)
+        except TimeoutError:
+            self.breaker.release_trial()
+            return self._shed(ticket, "overloaded")
+        try:
+            run = await run_model(self.provider, ticket)
+        except ModelUnavailable as exc:
+            self._record_unavailable(exc)
+            flags = [f"degraded:{exc.reason}", *(f"model_error:{e}" for e in exc.errors)]
+            return ModelOutcome(fallback.classify(ticket), "fallback", exc.attempts, flags)
+        except BaseException:
+            self.breaker.release_trial()
+            raise
+        finally:
+            self._llm_slots.release()
+        self.breaker.record_success()
+        return ModelOutcome(run.triage, "model", run.attempts, [f"model_error:{e}" for e in run.errors])
 
-        response_json = await asyncio.to_thread(self.store.finalize, ticket.id, lines, build)
+    def _shed(self, ticket: Ticket, reason: str) -> ModelOutcome:
+        log_event(log, "model.shed", logging.WARNING, ticket_id=ticket.id, status=reason)
+        return ModelOutcome(fallback.classify(ticket), "fallback", 0, [f"degraded:{reason}"])
+
+    def _record_unavailable(self, exc: ModelUnavailable) -> None:
+        if exc.reason == "provider_error":
+            self.breaker.record_failure()
+        elif exc.reason == "fixture_missing":
+            self.breaker.release_trial()
+        else:  # provider answered, just badly: it is up
+            self.breaker.record_success()
+
+    # ------------------------------------------------------------ step 2: persist
+
+    async def _persist(self, assessment: Assessment) -> TriageResult:
+        response_json = await asyncio.to_thread(
+            self.store.finalize,
+            assessment.ticket.id,
+            assessment.refund_reservation,
+            partial(self._build_result, assessment),
+        )
         return TriageResult.model_validate_json(response_json)
 
-    def _confidence(self, triage: ModelTriage, source: str, attempts: int) -> Confidence:
-        threshold = self.settings.low_confidence_threshold
-        if source == "fallback":
-            score, reported = FALLBACK_CONFIDENCE, None
-        else:
-            reported = triage.confidence
-            score = reported - (RETRY_PENALTY if attempts > 1 else 0.0)
-            if triage.ambiguity_note:
-                score = min(score, AMBIGUITY_CAP)
-        score = round(max(0.0, min(1.0, score)), 2)
-        low = score < threshold
-        action = ("needs_human=true; reply is a draft for a person to approve, never auto-sent"
-                  if low else "eligible for auto-send if no other human reason applies")
-        return Confidence(score=score, model_reported=reported, low=low, action=action)
+    @staticmethod
+    def _build_result(a: Assessment, already_refunded: dict[str, str]) -> tuple[str, bool]:
+        refund, human_reasons, trace = a.policy.refund, list(a.human_reasons), list(a.trace)
+        actions = list(a.policy.actions)
+        reservation = a.refund_reservation
 
+        if already_refunded:
+            refund = Refund(
+                decision=RefundDecision.NONE, policy_rule="R-ALREADY-REFUNDED",
+                reason="Payment already approved for refund under another ticket.",
+            )
+            human_reasons.append("refund already approved on another ticket")
+            trace.append("refund:ledger-hit")
+            actions = [x for x in actions if x != "issue_refund"]
+        elif reservation:
+            refund = refund.model_copy(
+                update={"idempotency_key": "refund:" + "+".join(pid for pid, _ in reservation)}
+            )
 
-def _dedupe(items: list[str]) -> list[str]:
-    return list(dict.fromkeys(items))
-
+        triage = a.model.triage
+        result = TriageResult(
+            ticket_id=a.ticket.id,
+            category=triage.category,
+            severity=a.severity,
+            language=triage.language,
+            refund=refund,
+            reply_draft=compose(triage.reply_draft, refund, triage.language),
+            needs_human=bool(human_reasons),
+            human_reasons=list(dict.fromkeys(human_reasons)),
+            actions=actions,
+            confidence=a.confidence,
+            summary=triage.summary,
+            flags=a.flags,
+            source=a.model.source,
+            model_attempts=a.model.attempts,
+            trace=trace,
+        )
+        return result.model_dump_json(), bool(reservation) and not already_refunded
