@@ -10,8 +10,10 @@ additionally requires the customer's own words to ask for money back.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
+from functools import cached_property
 
 from .models import (
     Category,
@@ -76,94 +78,179 @@ def _refund(decision: RefundDecision, rule: str, reason: str, lines: list[Purcha
     )
 
 
+@dataclass(frozen=True)
+class RefundContext:
+    """What every refund rule may look at. Built once per ticket."""
+
+    ticket: Ticket
+    category: Category
+    wants_refund: bool
+    review_reasons: tuple[str, ...]
+
+    @cached_property
+    def successful(self) -> list[Purchase]:
+        return _successful(self.ticket)
+
+    @cached_property
+    def latest_renewal(self) -> Purchase | None:
+        """Latest renewal attempt in any status."""
+        return _latest(self.ticket.purchases, PurchaseType.RENEWAL)
+
+    @cached_property
+    def latest_paid_renewal(self) -> Purchase | None:
+        return _latest(self.successful, PurchaseType.RENEWAL)
+
+    @property
+    def opens(self) -> int:
+        return self.ticket.app_opens_since_renewal
+
+
+# A rule returns a decision, or None to pass the ticket to the next rule.
+RefundRule = Callable[[RefundContext], Refund | None]
+
+
+def _rule_unauthorised(ctx: RefundContext) -> Refund | None:
+    if ctx.category is not Category.UNAUTHORIZED_CHARGE:
+        return None
+    if not ctx.successful:
+        return _refund(RefundDecision.NONE, "R-FRAUD-NOTHING-CAPTURED",
+                       "Unauthorised-use claim but no captured payment on the account.")
+    return _refund(
+        RefundDecision.HUMAN_REVIEW, "R-FRAUD",
+        "Unauthorised-use claim. Never auto-decided: a person verifies the account "
+        "holder and, if upheld, refunds every captured payment listed.",
+        ctx.successful,
+    )
+
+
+def _rule_duplicate(ctx: RefundContext) -> Refund | None:
+    if ctx.category is not Category.DUPLICATE_CHARGE:
+        return None
+    renewals = sorted((p for p in ctx.successful if p.type is PurchaseType.RENEWAL), key=lambda p: p.at)
+    for earlier, later in zip(renewals, renewals[1:]):
+        if later.at - earlier.at < timedelta(hours=24) and later.amount_inr == earlier.amount_inr:
+            decision = (RefundDecision.APPROVED
+                        if later.amount_inr <= AUTO_REFUND_MAX_INR and not ctx.review_reasons
+                        else RefundDecision.HUMAN_REVIEW)
+            return _refund(decision, "R-DUP-CAPTURED",
+                           "Two captured renewals of the same amount within 24h; refund the later one.",
+                           [later])
+    return _refund(
+        RefundDecision.DENIED, "R-DUP-NOT-CAPTURED",
+        "Only one renewal was captured; the other attempt failed and was never charged. "
+        "Any bank-side hold for a failed attempt is released by the bank.",
+    )
+
+
+def _rule_payment_pending(ctx: RefundContext) -> Refund | None:
+    renewal = ctx.latest_renewal
+    if ctx.category is not Category.PAYMENT_NOT_ACTIVATED or renewal is None:
+        return None
+    if renewal.status is not PurchaseStatus.INITIATED:
+        return None
+    return _refund(
+        RefundDecision.NONE, "R-PAYMENT-PENDING",
+        "Latest renewal is 'initiated', not captured, so there is nothing of ours to refund. "
+        "Needs payment reconciliation: either it captures and the plan activates, or the bank reverses it.",
+    )
+
+
+def _rule_not_requested(ctx: RefundContext) -> Refund | None:
+    if ctx.wants_refund or ctx.category in {Category.UNEXPECTED_CHARGE, Category.REFUND_REQUEST}:
+        return None
+    return _refund(RefundDecision.NONE, "R-NOT-REQUESTED", "Customer did not ask for money back.")
+
+
+def _rule_no_paid_renewal(ctx: RefundContext) -> Refund | None:
+    if ctx.latest_paid_renewal is not None:
+        return None
+    return _refund(RefundDecision.NONE, "R-NO-RENEWAL-CAPTURED",
+                   "No captured renewal on the account; the Rs 1 trial is not refunded.")
+
+
+def _rule_outside_window(ctx: RefundContext) -> Refund | None:
+    paid = ctx.latest_paid_renewal
+    if paid is None or ctx.ticket.received_at - paid.at <= REFUND_WINDOW:
+        return None
+    age = ctx.ticket.received_at - paid.at
+    return _refund(RefundDecision.DENIED, "R-OUTSIDE-WINDOW",
+                   f"Latest captured renewal is {age.days} days old; window is {REFUND_WINDOW.days} days.")
+
+
+def _rule_used_after_renewal(ctx: RefundContext) -> Refund | None:
+    if ctx.opens <= LOW_USAGE_MAX_OPENS:
+        return None
+    return _refund(RefundDecision.DENIED, "R-USED-AFTER-RENEWAL",
+                   f"App opened {ctx.opens} times since the renewal; refunds cover unused renewals only.")
+
+
+def _rule_unknown_amount(ctx: RefundContext) -> Refund | None:
+    paid = ctx.latest_paid_renewal
+    if paid is None or paid.amount_inr in PLAN_PRICES_INR:
+        return None
+    return _refund(RefundDecision.HUMAN_REVIEW, "R-UNKNOWN-AMOUNT",
+                   "Captured amount does not match a known plan price.", [paid])
+
+
+def _rule_recent_renewal(ctx: RefundContext) -> Refund | None:
+    """Last rule: every earlier check passed, so the renewal is recent, lightly
+    used and a known price. Approve only if nothing at all argues against it."""
+    paid = ctx.latest_paid_renewal
+    if paid is None:
+        return None
+    blockers = []
+    if ctx.opens > 0:
+        blockers.append(f"app opened {ctx.opens} time(s) since renewal")
+    if paid.amount_inr > AUTO_REFUND_MAX_INR:
+        blockers.append(f"amount above auto-approve limit of Rs {AUTO_REFUND_MAX_INR}")
+    if not text_asks_for_refund(ctx.ticket):
+        blockers.append("customer's own words do not ask for money back")
+    blockers.extend(ctx.review_reasons)
+
+    if blockers:
+        return _refund(RefundDecision.HUMAN_REVIEW, "R-RENEWAL-REVIEW",
+                       "Renewal inside the refund window, but: " + "; ".join(blockers) + ".",
+                       [paid])
+    age = ctx.ticket.received_at - paid.at
+    return _refund(RefundDecision.APPROVED, "R-UNUSED-RENEWAL",
+                   f"Renewal charged {age.total_seconds() / 3600:.0f}h before the ticket, unused since, within the "
+                   f"{REFUND_WINDOW.days}-day window and under the auto-approve limit.",
+                   [paid])
+
+
+# Order matters: the first rule to return a decision wins. Category-specific
+# rules come first; the generic renewal checks run from cheapest "no" to the
+# only rule that can say yes. A new rule is one function and one line here.
+REFUND_RULES: tuple[RefundRule, ...] = (
+    _rule_unauthorised,
+    _rule_duplicate,
+    _rule_payment_pending,
+    _rule_not_requested,
+    _rule_no_paid_renewal,
+    _rule_outside_window,
+    _rule_used_after_renewal,
+    _rule_unknown_amount,
+    _rule_recent_renewal,
+)
+
 def decide_refund(
     ticket: Ticket,
     category: Category,
     wants_refund: bool,
     review_reasons: list[str],
+    rules: tuple[RefundRule, ...] = REFUND_RULES,
 ) -> Refund:
     """``review_reasons`` are caller-side reasons not to trust this ticket
     (instructions aimed at the assistant, model unavailable). Any one of them
     turns an APPROVED outcome into HUMAN_REVIEW; none can create a refund."""
-    successful = _successful(ticket)
-
-    if category is Category.UNAUTHORIZED_CHARGE:
-        if not successful:
-            return _refund(RefundDecision.NONE, "R-FRAUD-NOTHING-CAPTURED",
-                           "Unauthorised-use claim but no captured payment on the account.")
-        return _refund(
-            RefundDecision.HUMAN_REVIEW, "R-FRAUD",
-            "Unauthorised-use claim. Never auto-decided: a person verifies the account "
-            "holder and, if upheld, refunds every captured payment listed.",
-            successful,
-        )
-
-    if category is Category.DUPLICATE_CHARGE:
-        renewals = sorted((p for p in successful if p.type is PurchaseType.RENEWAL), key=lambda p: p.at)
-        for earlier, later in zip(renewals, renewals[1:]):
-            if later.at - earlier.at < timedelta(hours=24) and later.amount_inr == earlier.amount_inr:
-                decision = (RefundDecision.APPROVED
-                            if later.amount_inr <= AUTO_REFUND_MAX_INR and not review_reasons
-                            else RefundDecision.HUMAN_REVIEW)
-                return _refund(decision, "R-DUP-CAPTURED",
-                               "Two captured renewals of the same amount within 24h; refund the later one.",
-                               [later])
-        return _refund(
-            RefundDecision.DENIED, "R-DUP-NOT-CAPTURED",
-            "Only one renewal was captured; the other attempt failed and was never charged. "
-            "Any bank-side hold for a failed attempt is released by the bank.",
-        )
-
-    latest_renewal = _latest(ticket.purchases, PurchaseType.RENEWAL)
-    if (
-        category is Category.PAYMENT_NOT_ACTIVATED
-        and latest_renewal is not None
-        and latest_renewal.status is PurchaseStatus.INITIATED
-    ):
-        return _refund(
-            RefundDecision.NONE, "R-PAYMENT-PENDING",
-            "Latest renewal is 'initiated', not captured, so there is nothing of ours to refund. "
-            "Needs payment reconciliation: either it captures and the plan activates, or the bank reverses it.",
-        )
-
-    refund_signal = wants_refund or category in {Category.UNEXPECTED_CHARGE, Category.REFUND_REQUEST}
-    if not refund_signal:
-        return _refund(RefundDecision.NONE, "R-NOT-REQUESTED", "Customer did not ask for money back.")
-
-    latest_paid = _latest(successful, PurchaseType.RENEWAL)
-    if latest_paid is None:
-        return _refund(RefundDecision.NONE, "R-NO-RENEWAL-CAPTURED",
-                       "No captured renewal on the account; the Rs 1 trial is not refunded.")
-
-    age = ticket.received_at - latest_paid.at
-    opens = ticket.app_opens_since_renewal
-    if age > REFUND_WINDOW:
-        return _refund(RefundDecision.DENIED, "R-OUTSIDE-WINDOW",
-                       f"Latest captured renewal is {age.days} days old; window is {REFUND_WINDOW.days} days.")
-    if opens > LOW_USAGE_MAX_OPENS:
-        return _refund(RefundDecision.DENIED, "R-USED-AFTER-RENEWAL",
-                       f"App opened {opens} times since the renewal; refunds cover unused renewals only.")
-    if latest_paid.amount_inr not in PLAN_PRICES_INR:
-        return _refund(RefundDecision.HUMAN_REVIEW, "R-UNKNOWN-AMOUNT",
-                       "Captured amount does not match a known plan price.", [latest_paid])
-
-    blockers = []
-    if opens > 0:
-        blockers.append(f"app opened {opens} time(s) since renewal")
-    if latest_paid.amount_inr > AUTO_REFUND_MAX_INR:
-        blockers.append(f"amount above auto-approve limit of Rs {AUTO_REFUND_MAX_INR}")
-    if not text_asks_for_refund(ticket):
-        blockers.append("customer's own words do not ask for money back")
-    blockers.extend(review_reasons)
-
-    if blockers:
-        return _refund(RefundDecision.HUMAN_REVIEW, "R-RENEWAL-REVIEW",
-                       "Renewal inside the refund window, but: " + "; ".join(blockers) + ".",
-                       [latest_paid])
-    return _refund(RefundDecision.APPROVED, "R-UNUSED-RENEWAL",
-                   f"Renewal charged {age.total_seconds() / 3600:.0f}h before the ticket, unused since, within the "
-                   f"{REFUND_WINDOW.days}-day window and under the auto-approve limit.",
-                   [latest_paid])
+    ctx = RefundContext(ticket, category, wants_refund, tuple(review_reasons))
+    for rule in rules:
+        decision = rule(ctx)
+        if decision is not None:
+            return decision
+    # Safety net: unreachable with REFUND_RULES, but a rule list that misses a
+    # case must fail toward a person, never toward money.
+    return _refund(RefundDecision.HUMAN_REVIEW, "R-NO-RULE", "No refund rule matched this ticket; a person decides.")
 
 
 _CATEGORY_ACTIONS: dict[Category, list[str]] = {

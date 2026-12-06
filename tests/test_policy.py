@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from dhaba_triage.models import Category, RefundDecision, Ticket
-from dhaba_triage.policy import decide_refund, evaluate
+from dhaba_triage.models import Category, Refund, RefundDecision, Ticket
+from dhaba_triage.policy import REFUND_RULES, RefundContext, decide_refund, evaluate
 
 NOW = datetime.fromisoformat("2026-09-10T12:00:00+05:30")
 
@@ -96,6 +96,28 @@ def test_category_cannot_unlock_money_on_an_old_heavily_used_renewal(tickets):
     for category in Category:
         r = decide_refund(tickets["T-1003"], category, True, [])
         assert r.decision is not RefundDecision.APPROVED, category
+
+
+def test_every_sample_ticket_and_category_is_decided_by_a_named_rule(tickets):
+    for t in tickets.values():
+        for category in Category:
+            for wants in (True, False):
+                assert decide_refund(t, category, wants, []).policy_rule != "R-NO-RULE"
+
+
+def test_a_rule_list_that_misses_a_case_fails_toward_a_person():
+    r = decide_refund(ticket(TRIAL_THEN_RENEWAL), Category.UNEXPECTED_CHARGE, True, [], rules=())
+    assert r.decision is RefundDecision.HUMAN_REVIEW
+    assert r.policy_rule == "R-NO-RULE"
+
+
+def test_a_new_rule_is_one_function_in_the_list():
+    def freeze_refunds(ctx: RefundContext):
+        return Refund(decision=RefundDecision.HUMAN_REVIEW, reason="refunds frozen", policy_rule="R-FREEZE")
+
+    r = decide_refund(ticket(TRIAL_THEN_RENEWAL), Category.UNEXPECTED_CHARGE, True, [],
+                      rules=(freeze_refunds, *REFUND_RULES))
+    assert r.policy_rule == "R-FREEZE"
 
 
 def test_severity_floors(tickets):
