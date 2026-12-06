@@ -30,8 +30,9 @@ _REDACTIONS: list[tuple[re.Pattern[str], str]] = [
     (re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b"), "[PAN]"),
     (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[EMAIL]"),
     (re.compile(r"\b[\w.-]{2,}@[a-z]{2,}\b", re.I), "[UPI]"),
+    # Phone before the generic number rule, which would otherwise eat "+91 98765 43210".
+    (re.compile(r"(?<![\d+])(?:\+?91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?!\d)"), "[PHONE]"),
     (re.compile(r"\b(?:\d[ -]?){12,19}\b"), "[NUMBER]"),
-    (re.compile(r"(?<!\d)(?:\+?91[ -]?)?[6-9]\d{9}(?!\d)"), "[PHONE]"),
 ]
 
 
