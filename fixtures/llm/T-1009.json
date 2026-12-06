@@ -1,0 +1,5 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": null, \"category\": \"duplicate_charge\", \"severity\": \"high\", \"language\": \"en\", \"customer_wants_refund\": true, \"summary\": \"Customer reports two Rs 249 charges on 5 September; billing shows one failed attempt and one successful renewal.\", \"reply_draft\": \"Thanks for flagging this. We've looked into the two Rs 249 payment attempts on your account from 5 September.\", \"confidence\": 0.9}"
+  ]
+}

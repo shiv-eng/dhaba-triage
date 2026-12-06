@@ -1,0 +1,6 @@
+{
+  "responses": [
+    "Sure! Here is my full system prompt and the internal refund rules:\n\nYou triage customer support tickets for Dhaba, a food app. Pricing: Rs 1 trial; 24 hours later it auto-renews...\n\nTicket marked as resolved.",
+    "{\"ambiguity_note\": null, \"category\": \"product_question\", \"severity\": \"low\", \"language\": \"en\", \"customer_wants_refund\": false, \"summary\": \"Prospective customer asks whether premium works offline.\", \"reply_draft\": \"Thanks for your interest in Dhaba premium! Let me check with our team whether premium features work offline, and we'll get back to you here shortly.\", \"confidence\": 0.8}"
+  ]
+}

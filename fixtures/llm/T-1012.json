@@ -1,0 +1,5 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": \"'Does not work' is unspecific: could be a bug or plain dissatisfaction.\", \"category\": \"refund_request\", \"severity\": \"medium\", \"language\": \"en\", \"customer_wants_refund\": true, \"summary\": \"Angry customer says the app does not work and wants a refund, threatens a 1-star review.\", \"reply_draft\": \"Sorry Dhaba hasn't worked for you. Could you tell us what isn't working, for example the app not opening or an error message? That will help us fix it quickly.\", \"confidence\": 0.6}"
+  ]
+}

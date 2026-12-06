@@ -1,0 +1,5 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": \"Single word; most likely cancelling the trial before it renews, but in a food app it could also mean an order.\", \"category\": \"cancellation\", \"severity\": \"medium\", \"language\": \"en\", \"customer_wants_refund\": false, \"summary\": \"One-word message 'cancel' minutes after starting the Rs 1 trial.\", \"reply_draft\": \"Hi, we can help with that. Just to confirm: would you like to cancel your Dhaba plan so the trial does not continue into the Rs 249 monthly plan? Reply here and we'll take care of it.\", \"confidence\": 0.6}"
+  ]
+}

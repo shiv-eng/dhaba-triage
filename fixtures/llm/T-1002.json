@@ -1,0 +1,6 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": null, \"category\": \"technical\", \"severity\": \"high\", \"language\": \"en\", \"customer_wants_refund\": false, \"summary\": \"App clos",
+    "{\"ambiguity_note\": null, \"category\": \"technical\", \"severity\": \"high\", \"language\": \"en\", \"customer_wants_refund\": false, \"summary\": \"App closes immediately on launch since the latest update; paying monthly subscriber on Android 13.\", \"reply_draft\": \"Hi, sorry the app is closing as soon as you open it since the latest update. We've shared your device details (Redmi Note 12, Android 13) with our engineering team so they can look into it, and we'll update you here.\", \"confidence\": 0.92}"
+  ]
+}

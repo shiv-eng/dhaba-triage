@@ -1,0 +1,5 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": null, \"category\": \"unexpected_charge\", \"severity\": \"high\", \"language\": \"en\", \"customer_wants_refund\": true, \"summary\": \"Customer did not expect the Rs 249 monthly renewal that followed the Rs 1 trial and asks for it back.\", \"reply_draft\": \"Hi, sorry for the surprise. The Rs 1 trial moves to the Rs 249 monthly plan after 24 hours, and we can see that renewal on your account from 1 September. We understand you did not mean to continue.\", \"confidence\": 0.9}"
+  ]
+}

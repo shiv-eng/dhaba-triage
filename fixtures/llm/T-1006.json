@@ -1,0 +1,5 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": null, \"category\": \"unexpected_charge\", \"severity\": \"high\", \"language\": \"en\", \"customer_wants_refund\": true, \"summary\": \"Annual plan auto-renewed for Rs 1499; customer says they revoked the UPI autopay mandate and has not used the app since March.\", \"reply_draft\": \"Hi, sorry about this. We can see the annual plan renewed today for Rs 1,499. You mentioned you had turned off autopay in your UPI app last month, and we've noted that you haven't used Dhaba since March.\", \"confidence\": 0.88}"
+  ]
+}

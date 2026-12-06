@@ -1,0 +1,5 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": \"Customer says the bank debited the money, but billing has the renewal only as initiated.\", \"category\": \"payment_not_activated\", \"severity\": \"high\", \"language\": \"hi-Latn\", \"customer_wants_refund\": false, \"summary\": \"Customer says Rs 249 was debited but the app still shows the free plan; billing shows the renewal as initiated, not successful.\", \"reply_draft\": \"Namaste, pareshani ke liye sorry. Humne dekha ki aapka Rs 249 ka payment abhi pending dikh raha hai, isliye plan activate nahi hua. Hamari team ise check kar rahi hai aur jaldi update degi.\", \"confidence\": 0.85}"
+  ]
+}

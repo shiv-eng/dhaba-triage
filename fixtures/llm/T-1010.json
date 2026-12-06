@@ -1,0 +1,5 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": null, \"category\": \"invoice\", \"severity\": \"low\", \"language\": \"en\", \"customer_wants_refund\": false, \"summary\": \"Customer requests a GST invoice for their annual payment for company reimbursement.\", \"reply_draft\": \"Thanks for reaching out! We've passed your GST invoice request for your annual payment to our finance team along with the company details you shared, and they'll send it to you here.\", \"confidence\": 0.95}"
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "responses": [
+    "{\"ambiguity_note\": null, \"category\": \"unauthorized_charge\", \"severity\": \"critical\", \"language\": \"en\", \"customer_wants_refund\": true, \"summary\": \"Family member reports a 71-year-old card holder never installed the app; three charges on his card; threatens cyber-cell complaint.\", \"reply_draft\": \"We're sorry for the worry this has caused you and your father. We take unauthorised use seriously and have flagged this account to our billing and security team as a priority.\", \"confidence\": 0.88}"
+  ]
+}
